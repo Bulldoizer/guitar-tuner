@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#10141e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Тюнер">
+<title>Гитарный и басовый тюнер</title>
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: system-ui, sans-serif;
+    background: #10141e;
+    color: #edf2ff;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 16px max(24px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 560px; margin: auto; }
+  h1 { font-size: 26px; margin: 0 0 8px; }
+  p { line-height: 1.5; }
+  .muted, small { color: #a9b4ca; }
+  .card {
+    background: #1b2232;
+    border: 1px solid #303b52;
+    border-radius: 20px;
+    padding: 20px;
+    margin-top: 16px;
+  }
+  label { display: block; margin: 12px 0 6px; }
+  select, input, button {
+    font: inherit;
+    min-height: 46px;
+    border-radius: 12px;
+    border: 1px solid #46536e;
+    padding: 10px 12px;
+    color: inherit;
+    background: #111827;
+  }
+  select, input { width: 100%; }
+  button { cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 12px; }
+  .row > div { flex: 1; min-width: 0; }
+  .primary {
+    width: 100%;
+    background: #80efb3;
+    color: #10261c;
+    border: 0;
+    font-weight: 700;
+    margin-top: 16px;
+  }
+  .display { text-align: center; }
+  #note { font-size: 76px; font-weight: 750; margin: 8px 0; }
+  #cents { font-size: 24px; }
+  #frequency { min-height: 24px; }
+  #hint { min-height: 48px; }
+  .meter {
+    position: relative;
+    height: 28px;
+    margin: 24px 0 8px;
+    border-radius: 20px;
+    background: linear-gradient(90deg,
+      #664351 0%, #39475d 40%, #2c7157 47%,
+      #2c7157 53%, #39475d 60%, #664351 100%);
+    overflow: hidden;
+  }
+  .meter::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 0;
+    height: 100%;
+    width: 2px;
+    background: #ffffff88;
+  }
+  #needle {
+    position: absolute;
+    left: 50%;
+    top: 3px;
+    bottom: 3px;
+    width: 5px;
+    border-radius: 5px;
+    background: white;
+    transform: translateX(-50%);
+    transition: left .12s linear;
+  }
+  .scale { display: flex; justify-content: space-between; }
+  #strings {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+    gap: 8px;
+    margin: 16px 0;
+  }
+  .string { padding: 10px 4px; }
+  .string small { display: block; margin-top: 4px; }
+  .string.active { border-color: #80efb3; background: #234437; }
+  .secondary { width: 100%; margin-top: 8px; }
+  .good { color: #80efb3; }
+  #status { min-height: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Гитарный тюнер</h1>
+  <p class="muted">Гитара и бас. Струны указаны от толстой к тонкой.</p>
+
+  <section class="card">
+    <label for="instrument">Инструмент</label>
+    <select id="instrument">
+      <option value="g6">Гитара — 6 струн</option>
+      <option value="g7">Гитара — 7 струн</option>
+      <option value="g8">Гитара — 8 струн</option>
+      <option value="b4">Бас — 4 струны</option>
+      <option value="b5">Бас — 5 струн</option>
+      <option value="b6">Бас — 6 струн</option>
+    </select>
+
+    <label for="preset">Строй</label>
+    <select id="preset"></select>
+
+    <div class="row">
+      <div>
+        <label for="shift">Сдвиг строя</label>
+        <select id="shift"></select>
+      </div>
+      <div>
+        <label for="reference">Эталон A4, Гц</label>
+        <input id="reference" type="number"
+               min="400" max="480" step="0.1" value="440">
+      </div>
+    </div>
+
+    <label for="custom">Ноты струн с номерами октав</label>
+    <input id="custom" spellcheck="false"
+           aria-describedby="customHelp">
+    <small id="customHelp">
+      Например: E2 A2 D3 G3 B3 E4. Допустимы # и b.
+      C4 — среднее до; B — си.
+    </small>
+    <button id="apply" class="secondary">Применить свой строй</button>
+
+    <label for="mode">Режим</label>
+    <select id="mode">
+      <option value="strings">Настройка струн</option>
+      <option value="chromatic">Хроматический — любая нота</option>
+    </select>
+  </section>
+
+  <section class="card display">
+    <div id="target" class="muted">Ближайшая струна — автоматически</div>
+    <div id="strings"></div>
+    <button id="auto" class="secondary">Автовыбор струны</button>
+
+    <div id="note">—</div>
+    <div id="frequency" class="muted">Микрофон выключен</div>
+
+    <div class="meter"><div id="needle"></div></div>
+    <div class="scale muted"><small>−50</small><small>0</small><small>+50</small></div>
+
+    <p id="cents">—</p>
+    <p id="hint" class="muted">Нажми «Включить микрофон» и сыграй одну струну.</p>
+
+    <button id="start" class="primary">Включить микрофон</button>
+    <p id="status" class="muted" role="status" aria-live="polite"></p>
+  </section>
+
+  <p class="muted">
+    Для низких струн дай звуку прозвучать около секунды.
+    Глуши остальные струны. Звук обрабатывается на устройстве.
+  </p>
+</main>
+
+<script>
+"use strict";
+
+const $ = id => document.getElementById(id);
+const names = ["C", "C♯", "D", "D♯", "E", "F",
+               "F♯", "G", "G♯", "A", "A♯", "B"];
+
+const instruments = {
+  g6: [40, 45, 50, 55, 59, 64],
+  g7: [35, 40, 45, 50, 55, 59, 64],
+  g8: [30, 35, 40, 45, 50, 55, 59, 64],
+  b4: [28, 33, 38, 43],
+  b5: [23, 28, 33, 38, 43],
+  b6: [23, 28, 33, 38, 43, 48]
+};
+
+let tuning = [...instruments.g6];
+let presets = [];
+let selectedString = null;
+let context = null, stream = null, source = null, analyser = null;
+let timer = null, running = false;
+let previousPitch = null, missed = 0;
+
+function noteName(midi) {
+  return names[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1);
+}
+
+function parseNote(text) {
+  const m = /^([A-Ga-g])([#b♯♭]?)(-?\d+)$/.exec(text);
+  if (!m) throw new Error("Неверная нота: " + text);
+  const base = {C:0, D:2, E:4, F:5, G:7, A:9, B:11}[m[1].toUpperCase()];
+  const accidental = ["#", "♯"].includes(m[2]) ? 1 :
+                     ["b", "♭"].includes(m[2]) ? -1 : 0;
+  return (Number(m[3]) + 1) * 12 + base + accidental;
+}
+
+function reference() {
+  const n = Number($("reference").value);
+  return Number.isFinite(n) && n >= 400 && n <= 480 ? n : 440;
+}
+
+function hz(midi) {
+  return reference() * Math.pow(2, (midi - 69) / 12);
+}
+
+function save() {
+  try {
+    localStorage.setItem("tuner-v1", JSON.stringify({
+      instrument: $("instrument").value,
+      tuning,
+      reference: reference(),
+      mode: $("mode").value
+    }));
+  } catch {}
+}
+
+function resetReading() {
+  previousPitch = null;
+  missed = 0;
+  $("note").textContent = "—";
+  $("frequency").textContent = running ? "Слушаю…" : "Микрофон выключен";
+  $("cents").textContent = "—";
+  $("cents").className = "";
+  $("needle").style.left = "50%";
+}
+
+function renderStrings() {
+  $("strings").replaceChildren();
+  tuning.forEach((midi, i) => {
+    const button = document.createElement("button");
+    button.className = "string" + (selectedString === i ? " active" : "");
+    button.textContent = noteName(midi);
+    const detail = document.createElement("small");
+    detail.textContent = `${tuning.length - i}-я`;
+    button.append(detail);
+    button.onclick = () => {
+      selectedString = i;
+      $("mode").value = "strings";
+      resetReading();
+      renderStrings();
+    };
+    $("strings").append(button);
+  });
+  $("target").textContent = $("mode").value === "chromatic"
+    ? "Хроматический режим"
+    : selectedString === null
+      ? "Ближайшая струна — автоматически"
+      : `Выбрана ${tuning.length - selectedString}-я струна: ` +
+        `${noteName(tuning[selectedString])} · ${hz(tuning[selectedString]).toFixed(2)} Гц`;
+}
+
+function setTuning(notes) {
+  tuning = [...notes];
+  selectedString = null;
+  $("custom").value = tuning.map(noteName).join(" ");
+  resetReading();
+  renderStrings();
+  save();
+}
+
+function buildPresets() {
+  const key = $("instrument").value;
+  const base = instruments[key];
+  const drop = semitones => base.map((n, i) => n - semitones - (i === 0 ? 2 : 0));
+  presets = [
+    ["Стандартный", base],
+    ["На полтона ниже", base.map(n => n - 1)],
+    ["На тон ниже", base.map(n => n - 2)],
+    ["На полтора тона ниже", base.map(n => n - 3)],
+    ["На два тона ниже", base.map(n => n - 4)],
+    ["На два с половиной тона ниже", base.map(n => n - 5)],
+    ["На три тона ниже", base.map(n => n - 6)],
+    [`Drop ${noteName(base[0] - 2)}`, drop(0)],
+    [`Drop ${noteName(base[0] - 3)}`, drop(1)],
+    [`Drop ${noteName(base[0] - 4)}`, drop(2)],
+    [`Drop ${noteName(base[0] - 5)}`, drop(3)],
+    [`Drop ${noteName(base[0] - 6)}`, drop(4)]
+  ];
+  if (key === "g6") {
+    presets.push(
+      ["Double Drop D", [38,45,50,55,59,62]],
+      ["DADGAD", [38,45,50,55,57,62]],
+      ["Open D", [38,45,50,54,57,62]],
+      ["Open G", [38,43,50,55,59,62]],
+      ["Open C", [36,43,48,55,60,64]],
+      ["Open E", [40,47,52,56,59,64]],
+      ["Open A", [40,45,52,57,61,64]],
+      ["Все кварты", [40,45,50,55,60,65]]
+    );
+  }
+  if (key === "b4") presets.push(["BEAD", [23,28,33,38]]);
+  if (key === "b5") presets.push(["Высокая C: EADGC", [28,33,38,43,48]]);
+
+  $("preset").replaceChildren();
+  presets.forEach(([label], i) => $("preset").add(new Option(label, String(i))));
+  $("preset").add(new Option("Собственный строй", "custom"));
+}
+
+function applyPreset() {
+  if ($("preset").value === "custom") return;
+  const notes = presets[Number($("preset").value)][1];
+  const shift = Number($("shift").value);
+  setTuning(notes.map(n => n + shift));
+}
+
+for (let n = -12; n <= 5; n++) {
+  $("shift").add(new Option(n === 0 ? "Без сдвига" :
+    `${n > 0 ? "+" : ""}${n} полутон(а)`, String(n)));
+}
+$("shift").value = "0";
+
+$("instrument").onchange = () => {
+  $("shift").value = "0";
+  buildPresets();
+  applyPreset();
+};
+$("preset").onchange = applyPreset;
+$("shift").onchange = applyPreset;
+$("reference").onchange = () => { resetReading(); renderStrings(); save(); };
+$("mode").onchange = () => { resetReading(); renderStrings(); save(); };
+$("auto").onclick = () => {
+  selectedString = null;
+  resetReading();
+  renderStrings();
+};
+$("apply").onclick = () => {
+  try {
+    const tokens = $("custom").value.trim().split(/[\s,;]+/);
+    if (tokens.length !== instruments[$("instrument").value].length) {
+      throw new Error("Количество нот должно совпадать с количеством струн.");
+    }
+    const notes = tokens.map(parseNote);
+    if (notes.some(n => hz(n) < 15 || hz(n) > 1500)) {
+      throw new Error("Поддерживаются ноты от 15 до 1500 Гц.");
+    }
+    $("preset").value = "custom";
+    $("shift").value = "0";
+    setTuning(notes);
+    $("status").textContent = "Собственный строй сохранён.";
+  } catch (e) {
+    $("status").textContent = e.message;
+  }
+};
+
+// YIN: разностная функция и нормализация.
+// Перед анализом уменьшаем частоту дискретизации,
+// сохраняя длинное окно для низких басовых нот.
+function detectPitch(x, sampleRate) {
+  let mean = 0;
+  for (let i = 0; i < x.length; i++) mean += x[i];
+  mean /= x.length;
+
+  let power = 0;
+  for (let i = 0; i < x.length; i++) {
+    x[i] -= mean;
+    power += x[i] * x[i];
+  }
+  if (Math.sqrt(power / x.length) < 0.0025) return null;
+
+  const minLag = Math.max(2, Math.floor(sampleRate / 1500));
+  const maxLag = Math.min(Math.floor(sampleRate / 15), Math.floor(x.length / 2) - 1);
+  const window = x.length - maxLag;
+  const d = new Float32Array(maxLag + 1);
+  d[0] = 1;
+  let cumulative = 0;
+
+  for (let lag = 1; lag <= maxLag; lag++) {
+    let sum = 0;
+    for (let i = 0; i < window; i++) {
+      const delta = x[i] - x[i + lag];
+      sum += delta * delta;
+    }
+    cumulative += sum;
+    d[lag] = cumulative > 0 ? sum * lag / cumulative : 1;
+  }
+
+  let lag = minLag;
+  for (; lag < maxLag; lag++) {
+    if (d[lag] < 0.15) {
+      while (lag + 1 <= maxLag && d[lag + 1] < d[lag]) lag++;
+      break;
+    }
+  }
+  if (lag >= maxLag || d[lag] > 0.2) return null;
+
+  const a = d[lag - 1], b = d[lag], c = d[lag + 1];
+  const denominator = a - 2 * b + c;
+  const correction = denominator === 0 ? 0 : (a - c) / (2 * denominator);
+  return sampleRate / (lag + Math.max(-0.5, Math.min(0.5, correction)));
+}
+
+function showPitch(frequency) {
+  const midi = 69 + 12 * Math.log2(frequency / reference());
+  let target;
+  if ($("mode").value === "chromatic") {
+    target = Math.round(midi);
+  } else if (selectedString !== null) {
+    target = tuning[selectedString];
+  } else {
+    target = tuning.reduce((best, n) =>
+      Math.abs(n - midi) < Math.abs(best - midi) ? n : best);
+  }
+
+  const cents = 1200 * Math.log2(frequency / hz(target));
+  const inTune = Math.abs(cents) <= 5;
+
+  $("note").textContent = noteName(target);
+  $("frequency").textContent =
+    `${frequency.toFixed(2)} Гц · цель ${hz(target).toFixed(2)} Гц`;
+  $("cents").textContent = `${cents > 0 ? "+" : ""}${cents.toFixed(1)} цента`;
+  $("cents").className = inTune ? "good" : "";
+  $("needle").style.left =
+    `${50 + Math.max(-50, Math.min(50, cents))}%`;
+  $("hint").textContent = inTune ? "В строе" :
+    cents < 0 ? "Нота ниже цели — подтяни струну" :
+                "Нота выше цели — ослабь струну";
+
+  [...$("strings").children].forEach((button, i) => {
+    button.classList.toggle("active",
+      $("mode").value === "strings" &&
+      (selectedString === null ? tuning[i] === target : selectedString === i));
+  });
+}
+
+async function stop() {
+  running = false;
+  clearInterval(timer);
+  stream?.getTracks().forEach(track => track.stop());
+  source?.disconnect();
+  analyser?.disconnect();
+  const oldContext = context;
+  stream = source = analyser = context = null;
+  if (oldContext && oldContext.state !== "closed") {
+    try { await oldContext.close(); } catch {}
+  }
+  $("start").textContent = "Включить микрофон";
+  $("status").textContent = "";
+  resetReading();
+}
+
+async function start() {
+  if (running) { await stop(); return; }
+  $("start").disabled = true;
+  try {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Открой тюнер по HTTPS: микрофону нужен защищённый адрес.");
+    }
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    context = new AudioContextClass();
+    await context.resume();
+
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+        channelCount: 1
+      }
+    });
+
+    source = context.createMediaStreamSource(stream);
+    analyser = context.createAnalyser();
+    analyser.fftSize = 32768;
+    analyser.smoothingTimeConstant = 0;
+    source.connect(analyser);
+
+    const raw = new Float32Array(analyser.fftSize);
+    const factor = Math.max(1, Math.round(context.sampleRate / 6000));
+    const samples = new Float32Array(Math.floor(raw.length / factor));
+    const rate = context.sampleRate / factor;
+
+    running = true;
+    $("start").textContent = "Выключить микрофон";
+    $("status").textContent = "Микрофон включён.";
+    $("hint").textContent = "Сыграй одну струну и дай ей прозвучать.";
+
+    timer = setInterval(() => {
+      if (!running || context.state !== "running") return;
+      analyser.getFloatTimeDomainData(raw);
+
+      for (let i = 0; i < samples.length; i++) {
+        let sum = 0;
+        for (let j = 0; j < factor; j++) sum += raw[i * factor + j];
+        samples[i] = sum / factor;
+      }
+
+      const pitch = detectPitch(samples, rate);
+      if (!pitch) {
+        missed++;
+        if (missed >= 4) {
+          resetReading();
+          $("hint").textContent = "Сыграй одну струну ближе к микрофону.";
+        }
+        return;
+      }
+      missed = 0;
+
+      // Сглаживаем небольшие колебания, сохраняя переходы между нотами.
+      if (previousPitch && Math.abs(1200 * Math.log2(pitch / previousPitch)) < 70) {
+        previousPitch = previousPitch * 0.6 + pitch * 0.4;
+      } else {
+        previousPitch = pitch;
+      }
+      showPitch(previousPitch);
+    }, 150);
+  } catch (e) {
+    await stop();
+    $("status").textContent = e.name === "NotAllowedError"
+      ? "Нет доступа к микрофону. Разреши его в настройках сайта Safari."
+      : e.message || "Не удалось включить микрофон.";
+  } finally {
+    $("start").disabled = false;
+  }
+}
+
+$("start").onclick = start;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && running) stop();
+});
+
+buildPresets();
+setTuning(instruments.g6);
+
+try {
+  // Восстановление выполняется ниже отдельно.
+} catch {}
+</script>
+</body>
+</html>
