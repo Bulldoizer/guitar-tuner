@@ -20,6 +20,380 @@
 }
 * { box-sizing: border-box; }
 body {
+      <style>
+  .metro-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .metro-row > label {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+  .metro-row input[type="number"],
+  .metro-row select {
+    width: 100%;
+    min-height: 40px;
+    margin-top: 5px;
+    padding: 7px;
+    border: 1px solid #a5a89e;
+    border-radius: 6px;
+    background: #f9f9f2;
+    color: #20251f;
+    font-size: 16px;
+  }
+  #metro-toggle {
+    width: 100%;
+    min-height: 40px;
+    margin-top: 10px;
+    border: 1px solid #989e8e;
+    border-radius: 6px;
+    background: #d8dcd0;
+    color: #333e2c;
+    font-weight: 800;
+    font-size: 11px;
+  }
+  #metro-toggle.playing {
+    background: #344331;
+    color: #d7f5c9;
+  }
+  #metro-beats {
+    display: flex;
+    justify-content: center;
+    gap: 9px;
+    margin-top: 12px;
+  }
+  .metro-beat {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #b1b6a8;
+  }
+  .metro-beat.current { background: #344331; }
+  .metro-beat.accent.current { background: #c64d3e; }
+  #wake-status {
+    margin: 7px 0 0;
+    color: #535e4d;
+    font-size: 10px;
+    text-align: center;
+    line-height: 1.4;
+  }
+</style>
+
+<script>
+(() => {
+  "use strict";
+
+  // Защита от повторной вставки.
+  if (document.getElementById("metro-panel")) return;
+
+  const pedalButton = document.getElementById("start");
+  const tunerPower = document.getElementById("power");
+  if (!pedalButton || !tunerPower) return;
+
+  const panel = document.createElement("details");
+  panel.id = "metro-panel";
+  panel.innerHTML = `
+    <summary>Метроном</summary>
+    <div class="metro-row">
+      <label>
+        ТЕМП · BPM
+        <input id="metro-bpm" type="number"
+               min="30" max="300" step="1"
+               value="100" inputmode="numeric">
+      </label>
+      <label>
+        РАЗМЕР
+        <select id="metro-signature">
+          <option value="0">Без акцента</option>
+          <option value="2">2/4</option>
+          <option value="3">3/4</option>
+          <option value="4" selected>4/4</option>
+          <option value="5">5/4</option>
+          <option value="6">6/8</option>
+          <option value="7">7/8</option>
+        </select>
+      </label>
+    </div>
+    <div class="metro-row">
+      <label>
+        ГРОМКОСТЬ
+        <input id="metro-volume" type="range"
+               min="0" max="100" value="50"
+               style="width:100%;margin-top:8px">
+      </label>
+    </div>
+    <div id="metro-beats" aria-hidden="true"></div>
+    <button id="metro-toggle" type="button">ВКЛЮЧИТЬ МЕТРОНОМ</button>
+    <p class="custom-help">
+      В размерах /8 один щелчок — восьмая нота;
+      в остальных — четверть. Первая доля выделена звуком.
+    </p>
+  `;
+  pedalButton.before(panel);
+
+  const wakeStatus = document.createElement("p");
+  wakeStatus.id = "wake-status";
+  pedalButton.after(wakeStatus);
+
+  const el = id => document.getElementById(id);
+  const bpm = el("metro-bpm");
+  const signature = el("metro-signature");
+  const volume = el("metro-volume");
+  const toggle = el("metro-toggle");
+  const beats = el("metro-beats");
+
+  const storageKey = "pedal-metronome-v1";
+
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (saved) {
+      if (Number.isFinite(saved.bpm))
+        bpm.value = Math.max(30, Math.min(300, saved.bpm));
+      if (["0","2","3","4","5","6","7"].includes(String(saved.signature)))
+        signature.value = String(saved.signature);
+      if (Number.isFinite(saved.volume))
+        volume.value = Math.max(0, Math.min(100, saved.volume));
+    }
+  } catch {}
+
+  function tempo() {
+    const value = Number(bpm.value);
+    return Number.isFinite(value)
+      ? Math.max(30, Math.min(300, value || 100)) : 100;
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify({
+        bpm: tempo(),
+        signature: signature.value,
+        volume: Number(volume.value)
+      }));
+    } catch {}
+  }
+
+  function drawBeats() {
+    beats.replaceChildren();
+    const count = Number(signature.value) || 1;
+    for (let i = 0; i < count; i++) {
+      const dot = document.createElement("span");
+      dot.className = "metro-beat" +
+        (i === 0 && signature.value !== "0" ? " accent" : "");
+      beats.append(dot);
+    }
+  }
+
+  let audio = null;
+  let master = null;
+  let playing = false;
+  let busy = false;
+  let scheduler = null;
+  let nextTime = 0;
+  let beat = 0;
+  const visualTimers = new Set();
+
+  // Удержание экрана: активно только при работе одной из функций.
+  let screenLock = null;
+  let requestingLock = false;
+
+  function needsScreen() {
+    return !document.hidden &&
+      (playing || tunerPower.classList.contains("on"));
+  }
+
+  async function updateScreenLock() {
+    if (!needsScreen()) {
+      const oldLock = screenLock;
+      screenLock = null;
+      if (oldLock) {
+        try { await oldLock.release(); } catch {}
+      }
+      if (!needsScreen()) wakeStatus.textContent = "";
+      return;
+    }
+
+    if (!("wakeLock" in navigator)) {
+      wakeStatus.textContent =
+        "Удержание экрана недоступно. Открой сайт в Safari или обнови iOS.";
+      return;
+    }
+    if (screenLock || requestingLock) return;
+
+    requestingLock = true;
+    try {
+      const lock = await navigator.wakeLock.request("screen");
+      if (!needsScreen()) {
+        await lock.release();
+        return;
+      }
+      screenLock = lock;
+      wakeStatus.textContent = "Экран остаётся включённым";
+      lock.addEventListener("release", () => {
+        if (screenLock !== lock) return;
+        screenLock = null;
+        wakeStatus.textContent = needsScreen()
+          ? "Удержание экрана отключено системой"
+          : "";
+      });
+    } catch {
+      wakeStatus.textContent = needsScreen()
+        ? "Система не разрешила удерживать экран включённым"
+        : "";
+    } finally {
+      requestingLock = false;
+    }
+  }
+
+  new MutationObserver(updateScreenLock).observe(tunerPower, {
+    attributes: true,
+    attributeFilter: ["class"]
+  });
+
+  function scheduleClick(time, index) {
+    const accent = signature.value !== "0" && index === 0;
+    const oscillator = audio.createOscillator();
+    const envelope = audio.createGain();
+
+    oscillator.frequency.value = accent ? 1500 : 1000;
+    envelope.gain.setValueAtTime(0, time);
+    envelope.gain.linearRampToValueAtTime(0.65, time + 0.002);
+    envelope.gain.exponentialRampToValueAtTime(0.001, time + 0.045);
+
+    oscillator.connect(envelope);
+    envelope.connect(master);
+    oscillator.start(time);
+    oscillator.stop(time + 0.05);
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      envelope.disconnect();
+    };
+
+    const timer = setTimeout(() => {
+      visualTimers.delete(timer);
+      if (!playing) return;
+      [...beats.children].forEach((dot, i) => {
+        dot.classList.toggle("current", i === index);
+      });
+    }, Math.max(0, (time - audio.currentTime) * 1000));
+
+    visualTimers.add(timer);
+  }
+
+  function schedule() {
+    if (!playing || !audio || audio.state !== "running") return;
+
+    // После задержки браузера пропускаем пропущенные доли.
+    if (nextTime < audio.currentTime)
+      nextTime = audio.currentTime + 0.03;
+
+    while (nextTime < audio.currentTime + 0.1) {
+      scheduleClick(nextTime, beat);
+      const count = Number(signature.value) || 1;
+      beat = (beat + 1) % count;
+      nextTime += 60 / tempo();
+    }
+  }
+
+  async function stopMetronome() {
+    playing = false;
+    clearInterval(scheduler);
+    scheduler = null;
+    visualTimers.forEach(clearTimeout);
+    visualTimers.clear();
+
+    const oldAudio = audio;
+    audio = null;
+    master = null;
+
+    toggle.textContent = "ВКЛЮЧИТЬ МЕТРОНОМ";
+    toggle.classList.remove("playing");
+    drawBeats();
+    void updateScreenLock();
+
+    if (oldAudio && oldAudio.state !== "closed") {
+      try { await oldAudio.close(); } catch {}
+    }
+  }
+
+  toggle.addEventListener("click", async () => {
+    if (busy) return;
+    busy = true;
+    toggle.disabled = true;
+
+    try {
+      if (playing) {
+        await stopMetronome();
+        return;
+      }
+
+      const AudioContextClass =
+        window.AudioContext || window.webkitAudioContext;
+      audio = new AudioContextClass();
+      await audio.resume();
+
+      if (document.hidden) {
+        await stopMetronome();
+        return;
+      }
+
+      master = audio.createGain();
+      master.gain.value = Number(volume.value) / 100;
+      master.connect(audio.destination);
+
+      playing = true;
+      beat = 0;
+      nextTime = audio.currentTime + 0.08;
+      toggle.textContent = "ОСТАНОВИТЬ МЕТРОНОМ";
+      toggle.classList.add("playing");
+
+      schedule();
+      scheduler = setInterval(schedule, 25);
+      void updateScreenLock();
+    } catch {
+      await stopMetronome();
+      wakeStatus.textContent =
+        "Не удалось включить звук. Попробуй ещё раз в Safari.";
+    } finally {
+      busy = false;
+      toggle.disabled = false;
+    }
+  });
+
+  bpm.addEventListener("change", () => {
+    bpm.value = Math.round(tempo());
+    save();
+  });
+  signature.addEventListener("change", () => {
+    beat = 0;
+    drawBeats();
+    save();
+  });
+  volume.addEventListener("input", () => {
+    if (master && audio) {
+      master.gain.setTargetAtTime(
+        Number(volume.value) / 100, audio.currentTime, 0.015
+      );
+    }
+    save();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      void stopMetronome();
+    } else {
+      void updateScreenLock();
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    void stopMetronome();
+  });
+
+  drawBeats();
+})();
+</script>
   margin: 0;
   padding: max(12px, env(safe-area-inset-top)) 12px
            max(16px, env(safe-area-inset-bottom));
